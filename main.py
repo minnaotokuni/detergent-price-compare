@@ -623,9 +623,9 @@ class RakutenClient:
         elapsed = time.time() - self.last_request_at
         if 0 < elapsed < 1.5:
             time.sleep(1.5 - elapsed)
+        # accessKey は URL に載せずヘッダーで送る (エラー表示やログにURLが出ても漏れないように)。
         params: dict[str, str | int] = {
             "applicationId": self.app_id,
-            "accessKey": self.access_key,
             "hits": max(1, min(hits, 30)),
             "format": "json",
             "formatVersion": 2,
@@ -641,9 +641,23 @@ class RakutenClient:
             params["shopCode"] = shop_code
         if self.affiliate_id:
             params["affiliateId"] = self.affiliate_id
-        response = requests.get(RAKUTEN_API_URL, params=params, headers=self.headers(), timeout=12)
-        self.last_request_at = time.time()
-        response.raise_for_status()
+        try:
+            response = requests.get(
+                RAKUTEN_API_URL,
+                params=params,
+                headers={**self.headers(), "accessKey": self.access_key},
+                timeout=12,
+                allow_redirects=False,
+            )
+        except requests.RequestException as e:
+            # 例外メッセージにはリクエストURL (applicationId 等) が含まれるため、種類だけ伝える。
+            raise requests.RequestException(
+                f"楽天APIへの通信に失敗しました ({type(e).__name__}・URLは非表示)"
+            ) from None
+        finally:
+            self.last_request_at = time.time()
+        if not response.ok or response.is_redirect:
+            raise requests.HTTPError(f"楽天API HTTP {response.status_code}", response=response)
         payload = response.json()
         return payload.get("items") or payload.get("Items") or []
 
